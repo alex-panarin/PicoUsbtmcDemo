@@ -1,0 +1,104 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:lvc="using:LiveChartsCore.SkiaSharpView.Avalonia"
+        xmlns:local="using:PicoUsbtmcDemo"
+        x:Class="PicoUsbtmcDemo.Views.MainWindow"
+        x:DataType="local:Views.MainWindow"
+        Title="Pico USBTMC Demo"
+        Width="1000" Height="700"
+        WindowStartupLocation="CenterScreen">
+
+    <DockPanel Margin="15">
+        <!-- Верхняя панель: подключение -->
+        <Border DockPanel.Dock="Top" Padding="10" Margin="0,0,0,10"
+                Background="#F0F0F0" CornerRadius="6">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto" 
+                  RowDefinitions="Auto,Auto"
+                  ColumnSpacing="10" 
+                  RowSpacing="8">
+                
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="Устройство:" 
+                           VerticalAlignment="Center"/>
+                <ComboBox Grid.Row="0" Grid.Column="1" x:Name="CmbDevices" 
+                          PlaceholderText="Нажмите «Обновить»"/>
+                <Button Grid.Row="0" Grid.Column="2" Content="🔄 Обновить" 
+                        Click="OnRefreshDevices"/>
+                <Button Grid.Row="0" Grid.Column="3" x:Name="BtnConnect" 
+                        Content="Подключить" Click="OnConnect"/>
+
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="Статус:" 
+                           VerticalAlignment="Center" FontWeight="Bold"/>
+                <TextBlock Grid.Row="1" Grid.Column="1" x:Name="TxtStatus" 
+                           Text="Не подключено" VerticalAlignment="Center"/>
+                <TextBlock Grid.Row="1" Grid.Column="2" Grid.ColumnSpan="2" 
+                           x:Name="TxtIdn" Text="" VerticalAlignment="Center"
+                           FontFamily="Consolas" Foreground="Gray"/>
+            </Grid>
+        </Border>
+
+        <!-- Панель управления сигналом -->
+        <Border DockPanel.Dock="Top" Padding="10" Margin="0,0,0,10"
+                Background="#FAFAFA" CornerRadius="6">
+            <StackPanel Spacing="8">
+                <TextBlock Text="⚙️ Настройки генератора" FontWeight="Bold" FontSize="14"/>
+                
+                <WrapPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="5" Margin="0,0,20,5">
+                        <TextBlock Text="Форма:" VerticalAlignment="Center"/>
+                        <ComboBox x:Name="CmbWaveform" SelectedIndex="0" Width="120">
+                            <ComboBoxItem Content="Синус (SIN)"/>
+                            <ComboBoxItem Content="Пила (SAW)"/>
+                            <ComboBoxItem Content="Меандр (SQR)"/>
+                        </ComboBox>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Spacing="5" Margin="0,0,20,5">
+                        <TextBlock Text="Амплитуда (В):" VerticalAlignment="Center"/>
+                        <NumericUpDown x:Name="NumAmplitude" Minimum="0" Maximum="5" 
+                                       Value="2.5" Increment="0.1" FormatString="F1" Width="120"/>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Spacing="5" Margin="0,0,20,5">
+                        <TextBlock Text="Периоды:" VerticalAlignment="Center"/>
+                        <NumericUpDown x:Name="NumPeriods" Minimum="1" Maximum="1000" 
+                                       Value="3" Increment="1" Width="120"/>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Spacing="5" Margin="0,0,20,5">
+                        <TextBlock Text="Точки:" VerticalAlignment="Center"/>
+                        <NumericUpDown x:Name="NumPoints" Minimum="100" Maximum="10000" 
+                                       Value="1000" Increment="100" Width="120"/>
+                    </StackPanel>
+                </WrapPanel>
+
+                <WrapPanel>
+                    <Button Content="▶ Применить режим" Click="OnApplyMode" 
+                            x:Name="BtnApply" IsEnabled="False" Margin="0,0,8,0"/>
+                    <Button Content="📊 Получить данные" Click="OnGetData" 
+                            x:Name="BtnGetData" IsEnabled="False" Margin="0,0,8,0"/>
+                    <Button Content="💡 LED Вкл/Выкл" Click="OnToggleLed" 
+                            x:Name="BtnLed" IsEnabled="False" Margin="0,0,8,0"/>
+                    <Button Content="🔄 Сброс (*RST)" Click="OnReset" 
+                            x:Name="BtnReset" IsEnabled="False"/>
+                </WrapPanel>
+                
+                <TextBlock x:Name="TxtMode" Text="Режим: —" FontFamily="Consolas" 
+                           Foreground="DarkBlue"/>
+            </StackPanel>
+        </Border>
+
+        <!-- График -->
+        <Border Background="White" 
+                CornerRadius="6" 
+                BorderBrush="#DDDDDD" 
+                BorderThickness="1">
+            <lvc:CartesianChart x:Name="Chart" 
+                                Series="{Binding Series}"
+                                XAxes="{Binding XAxes}" 
+                                YAxes="{Binding YAxes}"
+                                ZoomMode="Both" 
+                                TooltipPosition="Top">
+            </lvc:CartesianChart>
+        </Border>
+    </DockPanel>
+</Window>
