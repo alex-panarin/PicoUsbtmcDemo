@@ -1,11 +1,9 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Data.Core;
-using Avalonia.Data.Core.Plugins;
 using Avalonia.Markup.Xaml;
+using PicoUsbtmcDemo.Services;
 using PicoUsbtmcDemo.ViewModels;
 using PicoUsbtmcDemo.Views;
-using System.Linq;
 
 namespace PicoUsbtmcDemo
 {
@@ -20,7 +18,10 @@ namespace PicoUsbtmcDemo
         {
             if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
             {
-                desktop.MainWindow = new MainWindow { };
+                desktop.MainWindow = new MainWindow
+                {
+                    DataContext = new MainWindowViewModel(new UsbtmcService())
+                };
             }
 
             base.OnFrameworkInitializationCompleted();
