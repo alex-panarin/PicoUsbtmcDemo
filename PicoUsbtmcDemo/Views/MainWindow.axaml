@@ -2,167 +2,160 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:lvc="using:LiveChartsCore.SkiaSharpView.Avalonia"
         xmlns:viewmodels="using:PicoUsbtmcDemo.ViewModels"
-        xmlns:local="using:PicoUsbtmcDemo"
         x:Class="PicoUsbtmcDemo.Views.MainWindow"
         x:DataType="viewmodels:MainWindowViewModel"
         Title="Pico USBTMC Demo"
         Width="1000" Height="700"
         WindowStartupLocation="CenterScreen">
-
     <DockPanel Margin="15">
-        <!-- Верхняя панель: подключение -->
-        <Border DockPanel.Dock="Top" 
-                Padding="10" 
-                Margin="0,0,0,10"
-                Background="#F0F0F0" 
-                CornerRadius="6">
-            <Grid ColumnDefinitions="Auto,*,Auto,Auto" 
-                  RowDefinitions="Auto,Auto"
-                  ColumnSpacing="10" 
-                  RowSpacing="8">
-                
-                <TextBlock Grid.Row="0" 
-                           Grid.Column="0" 
-                           Text="Устройство:" 
-                           VerticalAlignment="Center"/>
-                <ComboBox Grid.Row="0" 
-                          Grid.Column="1" 
-                          x:Name="CmbDevices" 
-                          ItemsSource="{Binding Devices}"
-                          SelectedValue="{Binding SelectedDevice}"
-                          PlaceholderText="Нажмите «Обновить»"/>
-                <Button Grid.Row="0" 
-                        Grid.Column="2" 
-                        Content="🔄 Обновить" 
-                        Command="{Binding RefreshDevicesCommand}"
-                        CommandParameter="{Binding .}"/>
-                <Button Grid.Row="0" 
-                        Grid.Column="3" 
-                        x:Name="BtnConnect" 
-                        Content="{Binding ConnectedContent}" 
-                        Command="{Binding ConnectCommand}"
-                        CommandParameter="{Binding .}"/>
 
-                <TextBlock Grid.Row="1" 
-                           Grid.Column="0" 
-                           Text="Статус:" 
-                           VerticalAlignment="Center" 
-                           FontWeight="Bold"/>
-                <TextBlock Grid.Row="1" 
-                           Grid.Column="1" 
-                           x:Name="TxtStatus" 
-                           Text="{Binding StatusText}" 
+        <!-- Верхняя панель: подключение -->
+        <Border DockPanel.Dock="Top"
+                Padding="10"
+                Margin="0,0,0,10"
+                Background="#F0F0F0"
+                CornerRadius="6">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto"
+                  RowDefinitions="Auto,Auto"
+                  ColumnSpacing="10"
+                  RowSpacing="8">
+                <TextBlock Grid.Row="0" Grid.Column="0"
+                           Text="Устройство:"
                            VerticalAlignment="Center"/>
-                <TextBlock Grid.Row="1" 
-                           Grid.Column="2" 
-                           Grid.ColumnSpan="2" 
-                           x:Name="TxtIdn" 
-                           Text="{Binding IdnText}" 
+                <ComboBox Grid.Row="0" Grid.Column="1"
+                          x:Name="CmbDevices"
+                          ItemsSource="{Binding Devices}"
+                          SelectedItem="{Binding SelectedDevice}"
+                          PlaceholderText="Нажмите «Обновить»"/>
+                <Button Grid.Row="0" Grid.Column="2"
+                        Content="🔄 Обновить"
+                        Command="{Binding RefreshDevicesCommand}"/>
+                <Button Grid.Row="0" Grid.Column="3"
+                        x:Name="BtnConnect"
+                        Content="{Binding ConnectedContent}"
+                        Command="{Binding ConnectCommand}"/>
+                <TextBlock Grid.Row="1" Grid.Column="0"
+                           Text="Статус:"
                            VerticalAlignment="Center"
-                           FontFamily="Consolas" 
+                           FontWeight="Bold"/>
+                <TextBlock Grid.Row="1" Grid.Column="1"
+                           Text="{Binding StatusText}"
+                           VerticalAlignment="Center"/>
+                <TextBlock Grid.Row="1" Grid.Column="2" Grid.ColumnSpan="2"
+                           x:Name="TxtIdn"
+                           Text="{Binding IdnText}"
+                           VerticalAlignment="Center"
+                           FontFamily="Consolas"
                            Foreground="Gray"/>
             </Grid>
         </Border>
 
         <!-- Панель управления сигналом -->
-        <Border DockPanel.Dock="Top" 
-                Padding="10" 
+        <Border DockPanel.Dock="Top"
+                Padding="10"
                 Margin="0,0,0,10"
-                Background="#FAFAFA" 
+                Background="#FAFAFA"
                 CornerRadius="6">
             <StackPanel Spacing="8">
-                <TextBlock Text="⚙️ Настройки генератора" 
-                           FontWeight="Bold" 
+                <TextBlock Text="⚙️ Настройки генератора"
+                           FontWeight="Bold"
                            FontSize="14"/>
-                
                 <WrapPanel>
-                    <StackPanel Orientation="Horizontal" 
-                                Spacing="5" 
-                                Margin="0,0,20,5">
-                        <TextBlock Text="Форма:" 
-                                   VerticalAlignment="Center"/>
-                        <ComboBox SelectedIndex="0"
-                                  SelectedValue="{Binding SelectedWaveForm}"
-                                  Width="120">
-                            <ComboBoxItem Content="Синус (SIN)"/>
-                            <ComboBoxItem Content="Пила (SAW)"/>
-                            <ComboBoxItem Content="Меандр (SQR)"/>
-                        </ComboBox>
+                    <!-- Форма сигнала: SIN / SAW / SQR / PWM -->
+                    <StackPanel Orientation="Horizontal" Spacing="5" Margin="0,0,20,5">
+                        <TextBlock Text="Форма:" VerticalAlignment="Center"/>
+                        <ComboBox ItemsSource="{Binding Waveforms}"
+                                  SelectedItem="{Binding SelectedWaveform}"
+                                  Width="140"/>
                     </StackPanel>
 
-                    <StackPanel Orientation="Horizontal" 
-                                Spacing="5" 
-                                Margin="0,0,20,5">
-                        <TextBlock Text="Амплитуда (В):" 
-                                   VerticalAlignment="Center"/>
-                        <NumericUpDown Minimum="0" 
-                                       Maximum="5" 
-                                       Value="{Binding Amplitude}" 
-                                       Increment="0.1" 
-                                       FormatString="F1" 
-                                       Width="120"/>
+                    <StackPanel Orientation="Horizontal" Spacing="5" Margin="0,0,20,5">
+                        <TextBlock Text="Амплитуда (В):" VerticalAlignment="Center"/>
+                        <NumericUpDown Minimum="0" Maximum="5"
+                                       Value="{Binding Amplitude}"
+                                       Increment="0.1" FormatString="F1" Width="120"/>
                     </StackPanel>
 
-                    <StackPanel Orientation="Horizontal" 
-                                Spacing="5" 
-                                Margin="0,0,20,5">
-                        <TextBlock Text="Периоды:" 
-                                   VerticalAlignment="Center"/>
-                        <NumericUpDown Minimum="1" 
-                                       Maximum="1000" 
-                                       Value="{Binding Periods}" 
-                                       Increment="1" 
-                                       Width="120"/>
+                    <StackPanel Orientation="Horizontal" Spacing="5" Margin="0,0,20,5">
+                        <TextBlock Text="Периоды:" VerticalAlignment="Center"/>
+                        <NumericUpDown Minimum="1" Maximum="1000"
+                                       Value="{Binding Periods}"
+                                       Increment="1" Width="120"/>
                     </StackPanel>
 
-                    <StackPanel Orientation="Horizontal" 
-                                Spacing="5" 
-                                Margin="0,0,20,5">
-                        <TextBlock Text="Точки:" 
-                                   VerticalAlignment="Center"/>
-                        <NumericUpDown Minimum="100" 
-                                       Maximum="10000" 
-                                       Value="{Binding Points}" 
-                                       Increment="100" 
-                                       Width="120"/>
+                    <StackPanel Orientation="Horizontal" Spacing="5" Margin="0,0,20,5">
+                        <TextBlock Text="Точки:" VerticalAlignment="Center"/>
+                        <NumericUpDown Minimum="100" Maximum="10000"
+                                       Value="{Binding Points}"
+                                       Increment="100" Width="120"/>
                     </StackPanel>
                 </WrapPanel>
-
+                <StackPanel Orientation="Horizontal"
+                            Spacing="10">
+                     <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="Смещение (В):" VerticalAlignment="Center"/>
+                        <Slider Minimum="-5" Maximum="5"
+                                Value="{Binding Offset, Mode=TwoWay}"
+                                SmallChange="0.1" LargeChange="0.5"
+                                Width="220"
+                                IsEnabled="{Binding Connected}"
+                                VerticalAlignment="Center"/>
+                        <TextBlock Text="{Binding OffsetText}"
+                                   Width="80"
+                                   VerticalAlignment="Center"
+                                   FontFamily="Consolas"/>
+                    </StackPanel>
+                    
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="Скважность (%):"
+                                   VerticalAlignment="Center"
+                                   IsEnabled="{Binding DutySliderEnabled}"/>
+                        <Slider Minimum="0" Maximum="100"
+                                Value="{Binding Duty, Mode=TwoWay}"
+                                SmallChange="1" LargeChange="5"
+                                IsSnapToTickEnabled="True" TickFrequency="1"
+                                Width="220"
+                                IsEnabled="{Binding DutySliderEnabled}"
+                                VerticalAlignment="Center"/>
+                        <TextBlock Text="{Binding DutyText}"
+                                   Width="60"
+                                   VerticalAlignment="Center"
+                                   FontFamily="Consolas"/>
+                    </StackPanel>
+                </StackPanel>
                 <WrapPanel>
-                    <Button Content="▶ Применить режим" 
+                    <Button Content="▶ Применить режим"
                             Command="{Binding ApplyModeCommand}"
                             IsEnabled="{Binding Connected}"
                             Margin="0,0,8,0"/>
-                    <Button Content="📊 Получить данные" 
-                            Command="{Binding GetDataCommand}"
-                            IsEnabled="{Binding Connected}"
-                            Margin="0,0,8,0"/>
-                    <Button Content="{Binding LedContent}" 
+                    <Button Content="{Binding LedContent}"
                             Command="{Binding ToggleLedCommand}"
                             IsEnabled="{Binding Connected}"
                             Margin="0,0,8,0"/>
-                    <Button Content="🔄 Сброс (*RST)" 
+                    <Button Content="🔄 Сброс (*RST)"
                             Command="{Binding ResetCommand}"
                             IsEnabled="{Binding Connected}"/>
                 </WrapPanel>
-                
-                <TextBlock x:Name="TxtMode" 
-                           Text="{Binding ModeText}" 
-                           FontFamily="Consolas" 
+
+                <TextBlock Text="График обновляется автоматически: после «Применить режим» и через 300 мс после остановки ползунков скважности и смещения."
+                           FontSize="11" Foreground="Gray"/>
+                <TextBlock x:Name="TxtMode"
+                           Text="{Binding ModeText}"
+                           FontFamily="Consolas"
                            Foreground="DarkBlue"/>
             </StackPanel>
         </Border>
 
         <!-- График -->
-        <Border Background="White" 
-                CornerRadius="6" 
-                BorderBrush="#DDDDDD" 
+        <Border Background="White"
+                CornerRadius="6"
+                BorderBrush="#DDDDDD"
                 BorderThickness="1">
-            <lvc:CartesianChart x:Name="Chart" 
+            <lvc:CartesianChart x:Name="Chart"
                                 Series="{Binding Series}"
-                                XAxes="{Binding XAxes}" 
+                                XAxes="{Binding XAxes}"
                                 YAxes="{Binding YAxes}"
-                                ZoomMode="Both" 
+                                ZoomMode="Both"
                                 TooltipPosition="Top">
             </lvc:CartesianChart>
         </Border>

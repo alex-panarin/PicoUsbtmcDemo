@@ -15,8 +15,4 @@ public partial class MainWindow : Window
         (DataContext as IDisposable)?.Dispose();
         base.OnClosed(e);
     }
-
-    private void BtnReset_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
-    {
-    }
 }
