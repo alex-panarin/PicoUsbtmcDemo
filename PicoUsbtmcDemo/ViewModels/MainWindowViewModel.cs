@@ -7,6 +7,7 @@ using LiveChartsCore.SkiaSharpView.Painting;
 using PicoUsbtmcDemo.Services;
 using SkiaSharp;
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Linq;
@@ -18,8 +19,11 @@ namespace PicoUsbtmcDemo.ViewModels
 {
     public partial class MainWindowViewModel : ViewModelBase, IDisposable
     {
-        /// Пауза после остановки движения ползунков (смещение / скважность), мс
-        private const int DebounceMs = 300;
+        /// Пауза после остановки движения ползунков (скважность / смещение), мс
+        private const int DebounceMs = 100;
+
+        /// Глубина очереди ошибок прибора
+        private const int ErrQueueDepth = 8;
 
         private readonly UsbtmcService? _usbtmc;
         private bool _ledState;
@@ -96,55 +100,37 @@ namespace PicoUsbtmcDemo.ViewModels
         [ObservableProperty] private int _points = 1000;
         [ObservableProperty] private string _ledContent = "💡 LED Вкл/Выкл";
         [ObservableProperty] private string _connectedContent = "Подключить";
+        [ObservableProperty] private bool _isPwm = false;
 
-        // ─────────────── Форма сигнала (SIN / SAW / SQR / PWM) ───────────────
+        // ─────────── Форма сигнала: канонические имена SIN / RAMP / SQU / PWM ───────────
 
         public ObservableCollection<string> Waveforms { get; } =
-            ["Синус (SIN)", "Пила (SAW)", "Меандр (SQR)", "ШИМ (PWM)"];
+            ["Синус (SIN)", "Пила (RAMP)", "Меандр (SQU)", "ШИМ (PWM)"];
 
         [ObservableProperty]
         private string _selectedWaveform = "Синус (SIN)";
 
-        [ObservableProperty]
-        private bool _isPwm;
-
-        partial void OnSelectedWaveformChanged(string value)
-        {
-            IsPwm = value == "ШИМ (PWM)";
-            _dutyDebounceCts?.Cancel();          
-            RefreshDutySliderEnabled();
-        }
-
-        partial void OnConnectedChanged(bool value) => RefreshDutySliderEnabled();
-
-        private void RefreshDutySliderEnabled() => DutySliderEnabled = IsPwm && Connected;
-
         private string WaveformCode => SelectedWaveform switch
         {
-            "Пила (SAW)" => "SAW",
-            "Меандр (SQR)" => "SQR",
+            "Пила (RAMP)" => "RAMP",
+            "Меандр (SQU)" => "SQU",
             "ШИМ (PWM)" => "PWM",
             _ => "SIN"
         };
 
-        
+        // ─────────── Скважность (ползунок, :SOUR:FUNC:DCYC) ───────────
+
         [ObservableProperty]
         private int _duty = 50;
 
-        /// Подпись текущего значения ползунка скважности
         [ObservableProperty]
         private string _dutyText = "50 %";
 
-        /// Ползунок скважности активен только при PWM и подключённом приборе
-        [ObservableProperty]
-        private bool _dutySliderEnabled;
-
-        /// Каждое движение ползунка перезапускает таймер 100 мс
         partial void OnDutyChanged(int value)
         {
             DutyText = $"{value} %";
 
-            if (_suppressDebounce || !Connected || _usbtmc is null || !IsPwm)
+            if (_suppressDebounce || !Connected || _usbtmc is null)
                 return;
 
             _dutyDebounceCts?.Cancel();
@@ -153,39 +139,49 @@ namespace PicoUsbtmcDemo.ViewModels
             _ = DutyDebounceAsync(cts.Token);
         }
 
-        /// После остановки движения: полная команда :MODE:PWM:A:C:D + график
         private async Task DutyDebounceAsync(CancellationToken token)
         {
             try
             {
                 await Task.Delay(DebounceMs, token);
-
-                // Не мешаем незавершённому обмену (полудуплекс USBTMC)
                 while (IsBusy)
                     await Task.Delay(50, token);
 
                 IsBusy = true;
                 try
                 {
-                    await ApplyModeCoreAsync();
+                    if (_usbtmc is null) return;
+
+                    StatusText = $"Скважность {Duty} % → прибор, обновление графика...";
+                    await _usbtmc.WriteAsync($":SOUR:FUNC:DCYC {Duty}");
+
+                    var err = await DrainErrorsAsync();
+                    if (err is not null)
+                    {
+                        StatusText = $"❌ SCPI: {err}";
+                        return;
+                    }
+
+                    ModeText = $"Режим: {LocalModeString()}";
+                    await FetchWaveformAsync();
                 }
                 finally
                 {
                     IsBusy = false;
                 }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
             {
-                // ползунок двинули снова — предыдущее применение отменено
+                StatusText = $"❌ DCYC: {ex.Message}";
             }
         }
 
-        // ─────────────── Смещение (ползунок, :OFFS:<V>) ───────────────
+        // ─────────── Смещение (ползунок, :SOUR:VOLT:OFFS) ───────────
 
         [ObservableProperty]
         private double _offset = 0.0d;
 
-        /// Подпись текущего значения ползунка смещения
         [ObservableProperty]
         private string _offsetText = "0.00 В";
 
@@ -207,7 +203,6 @@ namespace PicoUsbtmcDemo.ViewModels
             try
             {
                 await Task.Delay(DebounceMs, token);
-
                 while (IsBusy)
                     await Task.Delay(50, token);
 
@@ -215,8 +210,18 @@ namespace PicoUsbtmcDemo.ViewModels
                 try
                 {
                     if (_usbtmc is null) return;
+
                     StatusText = $"Смещение {Scpi(offset)} В → прибор, обновление графика...";
-                    await _usbtmc.WriteAsync($":OFFS:{Scpi(offset)}");
+                    await _usbtmc.WriteAsync($":SOUR:VOLT:OFFS {Scpi(offset)}");
+
+                    var err = await DrainErrorsAsync();
+                    if (err is not null)
+                    {
+                        StatusText = $"❌ SCPI: {err}";
+                        return;
+                    }
+
+                    ModeText = $"Режим: {LocalModeString()}";
                     await FetchWaveformAsync();
                 }
                 finally
@@ -224,19 +229,17 @@ namespace PicoUsbtmcDemo.ViewModels
                     IsBusy = false;
                 }
             }
-            catch (OperationCanceledException)
-            {
-            }
+            catch (OperationCanceledException) { }
             catch (Exception ex)
             {
-                StatusText = $"❌ OFFSET: {ex.Message}";
+                StatusText = $"❌ OFFS: {ex.Message}";
             }
         }
 
         // ─────────────────────────── Подключение ───────────────────────────
 
         [RelayCommand]
-        private async Task RefreshDevices(object? sender)
+        private async Task RefreshDevices()
         {
             Devices.Clear();
             var devices = await Task.Run(() => _usbtmc?.ListDevices() ?? []);
@@ -250,7 +253,7 @@ namespace PicoUsbtmcDemo.ViewModels
         }
 
         [RelayCommand]
-        private async Task Connect(object? sender)
+        private async Task Connect()
         {
             if (SelectedDevice is not UsbtmcDeviceInfo info)
             {
@@ -271,6 +274,7 @@ namespace PicoUsbtmcDemo.ViewModels
                     Connected = false;
                     Devices.Clear();
                     SelectedDevice = null;
+                    IsPwm = false;
                 }
                 else
                 {
@@ -279,8 +283,13 @@ namespace PicoUsbtmcDemo.ViewModels
                     {
                         await _usbtmc.ConnectAsync(info);
                         IdnText = await _usbtmc.QueryAsync("*IDN?");
-                        StatusText = "✅ Подключено";
                         Connected = true;
+
+                        // Синхронизируем UI с текущим состоянием прибора
+                        await SyncUiFromDeviceAsync();
+                        StatusText = "✅ Подключено";
+                        await FetchWaveformAsync();
+                        
                     }
                 }
             }
@@ -294,11 +303,44 @@ namespace PicoUsbtmcDemo.ViewModels
             }
         }
 
+        /// Чтение всех настроек прибора запросами '?' и синхронизация UI
+        private async Task SyncUiFromDeviceAsync()
+        {
+            if (_usbtmc is null) return;
+
+            var shap = (await _usbtmc.QueryAsync(":SOUR:FUNC:SHAP?")).Trim();
+            var ampl = (await _usbtmc.QueryAsync(":SOUR:VOLT:AMPL?")).Trim();
+            var per = (await _usbtmc.QueryAsync(":SOUR:PER?")).Trim();
+            var dcyc = (await _usbtmc.QueryAsync(":SOUR:FUNC:DCYC?")).Trim();
+            var offs = (await _usbtmc.QueryAsync(":SOUR:VOLT:OFFS?")).Trim();
+            var led = (await _usbtmc.QueryAsync(":SYST:LED?")).Trim();
+
+            _suppressDebounce = true;
+            SelectedWaveform = shap switch
+            {
+                "RAMP" => "Пила (RAMP)",
+                "SQU" => "Меандр (SQU)",
+                "PWM" => "ШИМ (PWM)",
+                _ => "Синус (SIN)"
+            };
+            Amplitude = double.Parse(ampl, CultureInfo.InvariantCulture);  // "+2.500"
+            Periods = int.Parse(per, CultureInfo.InvariantCulture);      // "3"
+            Duty = (int)Math.Round(double.Parse(dcyc, CultureInfo.InvariantCulture));
+            Offset = double.Parse(offs, CultureInfo.InvariantCulture);
+            IsPwm = shap == "PWM";
+            _suppressDebounce = false;
+
+            _ledState = led == "1";
+            LedContent = _ledState ? "💡 LED Выкл" : "💡 LED Вкл";
+            
+            ModeText = $"Режим: {LocalModeString()}";
+        }
+
         // ─────────────────────────── Управление ─────────────────────────────
 
-        /// Кнопка «Применить режим»: команда + сразу данные и график
+        /// Кнопка «Применить режим»: полная синхронизация UI → прибор
         [RelayCommand]
-        private async Task ApplyMode(object? sender)
+        private async Task ApplyMode()
         {
             if (_usbtmc is null) return;
             try
@@ -316,38 +358,45 @@ namespace PicoUsbtmcDemo.ViewModels
             }
         }
 
-        /// Общая логика: :MODE:<ТИП>:<АМП>[:<ПЕР>[:<СКВАЖН>]] + :MODE? + :MEAS:N?
         private async Task ApplyModeCoreAsync()
         {
             if (_usbtmc is null) return;
 
-            var code = WaveformCode;
+            // Пакет раздельных команд SCPI (все БЕЗ '?')
+            await _usbtmc.WriteAsync($":SOUR:FUNC:SHAP {WaveformCode}");
+            await _usbtmc.WriteAsync($":SOUR:VOLT:AMPL {Scpi(Amplitude)}");
+            await _usbtmc.WriteAsync($":SOUR:PER {Periods}");
+            await _usbtmc.WriteAsync($":SOUR:FUNC:DCYC {Duty}");
+            await _usbtmc.WriteAsync($":SOUR:VOLT:OFFS {Scpi(Offset)}");
 
-            var modeCmd = code == "PWM"
-                ? $":MODE:PWM:{Scpi(Amplitude)}:{Periods}:{Duty}"
-                : $":MODE:{code}:{Scpi(Amplitude)}:{Periods}";
-
-            await _usbtmc.WriteAsync(modeCmd);              // команда БЕЗ ответа
-
-            var mode = await _usbtmc.QueryAsync(":MODE?");  // контрольный запрос
-            ModeText = $"Режим: {mode}";
-
-            StatusText = code == "PWM"
-                ? $"✅ PWM: {Scpi(Amplitude)} В, {Periods} пер., скважность {Duty} % — обновление графика..."
-                : $"✅ Режим: {code}, {Scpi(Amplitude)} В, {Periods} пер. — обновление графика...";
-
+            // Контроль очереди ошибок прибора
+            var err = await DrainErrorsAsync();
+            if (err is not null)
+            {
+                StatusText = $"❌ SCPI: {err}";
+                return;
+            }
+            IsPwm = WaveformCode == "PWM";
+            ModeText = $"Режим: {LocalModeString()}";
+            StatusText = $"✅ Режим применён: {WaveformCode} — обновление графика...";
             await FetchWaveformAsync();
         }
 
-        /// Запрос :MEAS:<N>? и перестроение графика
+        /// Запрос ":MEAS? <N>" и перестроение графика
         private async Task FetchWaveformAsync()
         {
             if (_usbtmc is null) return;
 
-            var points = Points;
-            StatusText = $"Загрузка {points} точек...";
+            // Ограничение прибора: N ≥ C, иначе -222
+            if (Points < Periods)
+            {
+                StatusText = $"⚠ N ({Points}) должно быть ≥ C ({Periods}) — :MEAS? отклонена (-222)";
+                return;
+            }
 
-            var data = await _usbtmc.GetWaveformAsync(points);
+            StatusText = $"Загрузка {Points} точек...";
+
+            var data = await _usbtmc.GetWaveformAsync(Points);
 
             UpdateChart(data);
 
@@ -355,7 +404,6 @@ namespace PicoUsbtmcDemo.ViewModels
                          $"мин={data.Min():F3} макс={data.Max():F3}";
         }
 
-        /// Замена Values целиком → одно уведомление → одна перерисовка
         private void UpdateChart(double[] data)
         {
             _lineSeries.Values = new ObservableCollection<ObservablePoint>(
@@ -371,6 +419,7 @@ namespace PicoUsbtmcDemo.ViewModels
             }
         }
 
+        /// НОВОЕ: :SYST:LED ON|OFF + подтверждение запросом :SYST:LED?
         [RelayCommand]
         private async Task ToggleLed(object? sender)
         {
@@ -378,8 +427,10 @@ namespace PicoUsbtmcDemo.ViewModels
             try
             {
                 _ledState = !_ledState;
-                var cmd = _ledState ? "SWITCH LED ON" : "SWITCH LED OFF";
-                await _usbtmc.WriteAsync(cmd);
+                await _usbtmc.WriteAsync(_ledState ? ":SYST:LED ON" : ":SYST:LED OFF");
+
+                var resp = (await _usbtmc.QueryAsync(":SYST:LED?")).Trim();
+                _ledState = resp == "1";
                 LedContent = _ledState ? "💡 LED Выкл" : "💡 LED Вкл";
                 StatusText = $"LED: {(_ledState ? "ON" : "OFF")}";
             }
@@ -403,7 +454,7 @@ namespace PicoUsbtmcDemo.ViewModels
                 _ledState = false;
                 LedContent = "💡 LED Вкл";
 
-                // Синхронизация UI с дефолтами прибора без запуска дебаунсов
+                // Дефолты прибора: SIN, 1.000 В, 1 период, 50 %, 0 В
                 _suppressDebounce = true;
                 SelectedWaveform = "Синус (SIN)";
                 Amplitude = 1.0d;
@@ -412,7 +463,7 @@ namespace PicoUsbtmcDemo.ViewModels
                 Offset = 0.0d;
                 _suppressDebounce = false;
 
-                ModeText = "Режим: SIN,1.000,1 (сброс)";
+                ModeText = $"Режим: {LocalModeString()}";
 
                 await FetchWaveformAsync();
                 StatusText = "✅ Устройство сброшено, график обновлён";
@@ -423,7 +474,32 @@ namespace PicoUsbtmcDemo.ViewModels
             }
         }
 
-        /// Инвариантное форматирование чисел для SCPI (точка, а не запятая)
+        // ─────────────────────────── Очередь ошибок ───────────────────────────
+
+        /// Опрос :SYST:ERR? до "0,\"No error\""; возвращает объединённый текст ошибок или null
+        private async Task<string?> DrainErrorsAsync()
+        {
+            if (_usbtmc is null) return null;
+
+            var errors = new List<string>();
+            for (int i = 0; i <= ErrQueueDepth; i++)
+            {
+                var resp = (await _usbtmc.QueryAsync(":SYST:ERR?")).Trim();
+                var code = resp.Split(',')[0].Trim();
+                if (code == "0")
+                    break;
+                errors.Add(resp);
+            }
+
+            return errors.Count > 0 ? string.Join(" | ", errors) : null;
+        }
+
+        // ─────────────────────────── Утилиты ───────────────────────────
+
+        private string LocalModeString() =>
+            $"{WaveformCode}, A={Scpi(Amplitude)} V, C={Periods}, D={Duty} %, O={Scpi(Offset)} V";
+
+        /// Инвариантное форматирование: десятичный разделитель прибора — только точка
         private static string Scpi(double v) => v.ToString("F3", CultureInfo.InvariantCulture);
     }
 }

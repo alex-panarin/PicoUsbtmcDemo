@@ -87,7 +87,7 @@ public class UsbtmcService : IDisposable
     /// </summary>
     public async Task<double[]> GetWaveformAsync(int points)
     {
-        var response = await QueryAsync($":MEAS:{points}?");
+        var response = await QueryAsync($":MEAS? {points}");
         return ParseWaveform(response);
     }
 
