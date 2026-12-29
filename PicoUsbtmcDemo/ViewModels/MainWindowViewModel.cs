@@ -1,11 +1,11 @@
-﻿using Avalonia.Controls.Primitives;
-using Avalonia.Threading;
+﻿using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LiveChartsCore;
 using LiveChartsCore.Defaults;
 using LiveChartsCore.SkiaSharpView;
 using LiveChartsCore.SkiaSharpView.Painting;
+using LiveChartsCore.SkiaSharpView.Painting.Effects;  
 using PicoUsbtmcDemo.Services;
 using SkiaSharp;
 using System;
@@ -80,7 +80,8 @@ namespace PicoUsbtmcDemo.ViewModels
                     Name = "Отсчёт",
                     MinStep = 1,
                     LabelsPaint = new SolidColorPaint(SKColors.Gray),
-                    NamePaint = new SolidColorPaint(SKColors.DarkSlateGray)
+                    NamePaint = new SolidColorPaint(SKColors.DarkSlateGray),
+                    SeparatorsPaint = CreateGridPaint()          // ← сетка по X
                 }
             ];
 
@@ -92,11 +93,13 @@ namespace PicoUsbtmcDemo.ViewModels
                     MinLimit = -6,
                     MaxLimit = 6,
                     LabelsPaint = new SolidColorPaint(SKColors.Gray),
-                    NamePaint = new SolidColorPaint(SKColors.DarkSlateGray)
+                    NamePaint = new SolidColorPaint(SKColors.DarkSlateGray),
+                    SeparatorsPaint = CreateGridPaint()          // ← сетка по Y
                 }
             ];
 
-            // НОВОЕ: график температуры
+            // ─────────── график температуры ───────────
+
             _tempLineSeries = new LineSeries<ObservablePoint>
             {
                 Values = _tempPoints,
@@ -118,7 +121,8 @@ namespace PicoUsbtmcDemo.ViewModels
                     MinLimit = 0,
                     MaxLimit = TempWindowSeconds,
                     LabelsPaint = new SolidColorPaint(SKColors.Gray),
-                    NamePaint = new SolidColorPaint(SKColors.DarkSlateGray)
+                    NamePaint = new SolidColorPaint(SKColors.DarkSlateGray),
+                    SeparatorsPaint = CreateGridPaint()          // ← сетка по X (скользящая)
                 }
             ];
 
@@ -128,7 +132,8 @@ namespace PicoUsbtmcDemo.ViewModels
                 {
                     Name = "T, °C",
                     LabelsPaint = new SolidColorPaint(SKColors.Gray),
-                    NamePaint = new SolidColorPaint(SKColors.DarkSlateGray)
+                    NamePaint = new SolidColorPaint(SKColors.DarkSlateGray),
+                    SeparatorsPaint = CreateGridPaint()          // ← сетка по Y
                 }
             ];
         }
@@ -547,6 +552,7 @@ namespace PicoUsbtmcDemo.ViewModels
                 StatusText = $"❌ SCPI: {err}";
                 return;
             }
+            await _usbtmc.WriteAsync($"*SAV");
             IsPWM = WaveformCode == "PWM";
             ModeText = $"Режим: {LocalModeString()}";
             StatusText = $"✅ Режим применён: {WaveformCode} — обновление графика...";
@@ -654,7 +660,7 @@ namespace PicoUsbtmcDemo.ViewModels
                 var code = resp.Split(',')[0].Trim();
                 if (code == "0")
                     break;
-                errors.Add(resp);
+                errors.Add(resp); 
             }
 
             return errors.Count > 0 ? string.Join(" | ", errors) : null;
@@ -666,5 +672,14 @@ namespace PicoUsbtmcDemo.ViewModels
             $"{WaveformCode}, A={Scpi(Amplitude)} V, C={Periods}, D={Duty} %, O={Scpi(Offset)} V";
 
         private static string Scpi(double v) => v.ToString("F3", CultureInfo.InvariantCulture);
+
+        /// Краска линий сетки: НОВЫЙ экземпляр на каждую ось
+        /// (LiveCharts не допускает совместного использования одного Paint между осями)
+        private static SolidColorPaint CreateGridPaint() =>
+            new SolidColorPaint(SKColors.Gray) 
+            {
+                StrokeThickness = 0.5f, 
+                PathEffect = new DashEffect([3, 3])
+            };
     }
 }
