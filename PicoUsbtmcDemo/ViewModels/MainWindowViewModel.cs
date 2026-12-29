@@ -518,7 +518,7 @@ namespace PicoUsbtmcDemo.ViewModels
         // ─────────────────────────── Управление ─────────────────────────────
 
         [RelayCommand]
-        private async Task ApplyMode(object? sender)
+        private async Task ApplyMode()
         {
             if (_usbtmc is null) return;
             try
@@ -595,7 +595,7 @@ namespace PicoUsbtmcDemo.ViewModels
         }
 
         [RelayCommand]
-        private async Task ToggleLed(object? sender)
+        private async Task ToggleLed()
         {
             if (_usbtmc is null) return;
             try
@@ -616,7 +616,7 @@ namespace PicoUsbtmcDemo.ViewModels
         }
 
         [RelayCommand]
-        private async Task Reset(object? sender)
+        private async Task Reset()
         {
             if (_usbtmc is null) return;
             try
@@ -671,7 +671,8 @@ namespace PicoUsbtmcDemo.ViewModels
         private string LocalModeString() =>
             $"{WaveformCode}, A={Scpi(Amplitude)} V, C={Periods}, D={Duty} %, O={Scpi(Offset)} V";
 
-        private static string Scpi(double v) => v.ToString("F3", CultureInfo.InvariantCulture);
+        private static string Scpi(double v) 
+            => v.ToString("F3", CultureInfo.InvariantCulture);
 
         /// Краска линий сетки: НОВЫЙ экземпляр на каждую ось
         /// (LiveCharts не допускает совместного использования одного Paint между осями)
