@@ -1,11 +1,13 @@
-﻿using Avalonia.Threading;
+﻿using Avalonia;
+using Avalonia.Styling;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LiveChartsCore;
 using LiveChartsCore.Defaults;
 using LiveChartsCore.SkiaSharpView;
 using LiveChartsCore.SkiaSharpView.Painting;
-using LiveChartsCore.SkiaSharpView.Painting.Effects;  
+using LiveChartsCore.SkiaSharpView.Painting.Effects;
 using PicoUsbtmcDemo.Services;
 using SkiaSharp;
 using System;
@@ -13,6 +15,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -22,35 +25,24 @@ namespace PicoUsbtmcDemo.ViewModels
 {
     public partial class MainWindowViewModel : ViewModelBase, IDisposable
     {
-        /// Пауза после остановки движения ползунков (скважность / смещение), мс
         private const int DebounceMs = 200;
-
-        /// Глубина очереди ошибок прибора
         private const int ErrQueueDepth = 8;
-
-        /// НОВОЕ: период опроса температуры, мс
         private const int TempPollMs = 400;
-
-        /// НОВОЕ: ширина скользящего окна графика температуры, с
         private const double TempWindowSeconds = 60;
 
         private readonly UsbtmcService? _usbtmc;
         private bool _ledState;
         private readonly LineSeries<ObservablePoint> _lineSeries;
+        private readonly LineSeries<ObservablePoint> _tempLineSeries;
+        private readonly ObservableCollection<ObservablePoint> _tempPoints = [];
         private CancellationTokenSource? _offsetDebounceCts;
         private CancellationTokenSource? _dutyDebounceCts;
         private CancellationTokenSource? _tempPollCts;
         private bool _suppressDebounce;
 
-        // НОВОЕ: буфер точек температуры
-        private readonly ObservableCollection<ObservablePoint> _tempPoints = [];
-        private readonly LineSeries<ObservablePoint> _tempLineSeries;
-
         public ObservableCollection<ISeries> Series { get; }
         public Axis[] XAxes { get; }
         public Axis[] YAxes { get; }
-
-        // НОВОЕ: отдельные серии/оси графика температуры
         public ObservableCollection<ISeries> TempSeries { get; }
         public Axis[] TempXAxes { get; }
         public Axis[] TempYAxes { get; }
@@ -61,6 +53,8 @@ namespace PicoUsbtmcDemo.ViewModels
         {
             _usbtmc = usbtmcService;
 
+            var dark = LoadDarkTheme();
+
             _lineSeries = new LineSeries<ObservablePoint>
             {
                 Values = new ObservableCollection<ObservablePoint>(),
@@ -70,7 +64,6 @@ namespace PicoUsbtmcDemo.ViewModels
                 Fill = null,
                 Name = "Waveform"
             };
-
             Series = [_lineSeries];
 
             XAxes =
@@ -79,12 +72,11 @@ namespace PicoUsbtmcDemo.ViewModels
                 {
                     Name = "Отсчёт",
                     MinStep = 1,
-                    LabelsPaint = new SolidColorPaint(SKColors.Gray),
-                    NamePaint = new SolidColorPaint(SKColors.DarkSlateGray),
-                    SeparatorsPaint = CreateGridPaint()          // ← сетка по X
+                    LabelsPaint = LabelPaint(dark),
+                    NamePaint = AxisNamePaint(dark),
+                    SeparatorsPaint = CreateGridPaint(dark)
                 }
             ];
-
             YAxes =
             [
                 new Axis
@@ -92,13 +84,11 @@ namespace PicoUsbtmcDemo.ViewModels
                     Name = "U (В)",
                     MinLimit = -6,
                     MaxLimit = 6,
-                    LabelsPaint = new SolidColorPaint(SKColors.Gray),
-                    NamePaint = new SolidColorPaint(SKColors.DarkSlateGray),
-                    SeparatorsPaint = CreateGridPaint()          // ← сетка по Y
+                    LabelsPaint = LabelPaint(dark),
+                    NamePaint = AxisNamePaint(dark),
+                    SeparatorsPaint = CreateGridPaint(dark)
                 }
             ];
-
-            // ─────────── график температуры ───────────
 
             _tempLineSeries = new LineSeries<ObservablePoint>
             {
@@ -109,7 +99,6 @@ namespace PicoUsbtmcDemo.ViewModels
                 Fill = null,
                 Name = "Температура"
             };
-
             TempSeries = [_tempLineSeries];
 
             TempXAxes =
@@ -120,22 +109,23 @@ namespace PicoUsbtmcDemo.ViewModels
                     MinStep = 5,
                     MinLimit = 0,
                     MaxLimit = TempWindowSeconds,
-                    LabelsPaint = new SolidColorPaint(SKColors.Gray),
-                    NamePaint = new SolidColorPaint(SKColors.DarkSlateGray),
-                    SeparatorsPaint = CreateGridPaint()          // ← сетка по X (скользящая)
+                    LabelsPaint = LabelPaint(dark),
+                    NamePaint = AxisNamePaint(dark),
+                    SeparatorsPaint = CreateGridPaint(dark)
                 }
             ];
-
             TempYAxes =
             [
                 new Axis
                 {
                     Name = "T, °C",
-                    LabelsPaint = new SolidColorPaint(SKColors.Gray),
-                    NamePaint = new SolidColorPaint(SKColors.DarkSlateGray),
-                    SeparatorsPaint = CreateGridPaint()          // ← сетка по Y
+                    LabelsPaint = LabelPaint(dark),
+                    NamePaint = AxisNamePaint(dark),
+                    SeparatorsPaint = CreateGridPaint(dark)
                 }
             ];
+
+            ApplyTheme(dark, save: false);
         }
 
         public void Dispose()
@@ -161,13 +151,86 @@ namespace PicoUsbtmcDemo.ViewModels
         [ObservableProperty] private int _points = 1000;
         [ObservableProperty] private string _ledContent = "💡 LED Вкл/Выкл";
         [ObservableProperty] private string _connectedContent = "Подключить";
-        [ObservableProperty] private bool _isPWM = false;
+        [ObservableProperty] private bool _isPwm = false;
+
+        // НОВОЕ: тема
+        [ObservableProperty] private bool _isDarkTheme;
+        [ObservableProperty] private string _themeButtonContent = "🌙 Тёмная тема";
+
+        // TEMP
         [ObservableProperty] private bool _tempPolling;
         [ObservableProperty] private string _tempButtonContent = "▶ Опрос температуры";
         [ObservableProperty] private string _lastTempText = "—";
         [ObservableProperty] private string _tempStatusText = "TEMP: остановлено";
 
-        // ─────────── Форма сигнала: канонические имена SIN / RAMP / SQU / PWM ───────────
+        // ─────────────────────────── НОВОЕ: темы ───────────────────────────
+
+        [RelayCommand]
+        private void ToggleTheme(object? sender) => ApplyTheme(!IsDarkTheme);
+
+        private void ApplyTheme(bool dark, bool save = true)
+        {
+            IsDarkTheme = dark;
+            ThemeButtonContent = dark ? "☀️ Светлая тема" : "🌙 Тёмная тема";
+
+            // Панели, кнопки, тексты переключатся сами (DynamicResource в XAML)
+            if (Application.Current is { } app)
+                app.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
+
+            // Skia-краски чартов в тему Avalonia не входят — перекрашиваем вручную
+            XAxes[0].LabelsPaint = LabelPaint(dark);
+            XAxes[0].NamePaint = AxisNamePaint(dark);
+            XAxes[0].SeparatorsPaint = CreateGridPaint(dark);
+            YAxes[0].LabelsPaint = LabelPaint(dark);
+            YAxes[0].NamePaint = AxisNamePaint(dark);
+            YAxes[0].SeparatorsPaint = CreateGridPaint(dark);
+            TempXAxes[0].LabelsPaint = LabelPaint(dark);
+            TempXAxes[0].NamePaint = AxisNamePaint(dark);
+            TempXAxes[0].SeparatorsPaint = CreateGridPaint(dark);
+            TempYAxes[0].LabelsPaint = LabelPaint(dark);
+            TempYAxes[0].NamePaint = AxisNamePaint(dark);
+            TempYAxes[0].SeparatorsPaint = CreateGridPaint(dark);
+
+            if (save) SaveDarkTheme(dark);
+        }
+
+        private static SolidColorPaint LabelPaint(bool dark) =>
+            new SolidColorPaint(dark ? SKColors.LightGray : SKColors.Gray);
+
+        private static SolidColorPaint AxisNamePaint(bool dark) =>
+            new SolidColorPaint(dark ? SKColors.WhiteSmoke : SKColors.DarkSlateGray);
+
+        private static SolidColorPaint CreateGridPaint(bool dark) =>
+            new SolidColorPaint(dark ? SKColors.DimGray : SKColors.Gray)
+            {
+                StrokeThickness = 0.5f,
+                PathEffect = new DashEffect(new float[] { 6, 6 })
+            };
+
+        // ── Хранение выбора темы ──
+        private static string ThemeFilePath =>
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                         "PicoUsbtmcDemo", "theme.dark");
+
+        private static bool LoadDarkTheme()
+        {
+            try { return File.Exists(ThemeFilePath); }
+            catch { return false; }
+        }
+
+        private static void SaveDarkTheme(bool dark)
+        {
+            try
+            {
+                var dir = Path.GetDirectoryName(ThemeFilePath)!;
+                Directory.CreateDirectory(dir);
+                if (dark) File.WriteAllText(ThemeFilePath, "dark");
+                else if (File.Exists(ThemeFilePath)) File.Delete(ThemeFilePath);
+            }
+            catch { /* настройки не критичны */ }
+        }
+
+        // ─────────── Форма сигнала: SIN / RAMP / SQU / PWM ───────────
 
         public ObservableCollection<string> Waveforms { get; } =
             ["Синус (SIN)", "Пила (RAMP)", "Меандр (SQU)", "ШИМ (PWM)"];
@@ -185,18 +248,13 @@ namespace PicoUsbtmcDemo.ViewModels
 
         // ─────────── Скважность (ползунок, :SOUR:FUNC:DCYC) ───────────
 
-        [ObservableProperty]
-        private int _duty = 50;
-
-        [ObservableProperty]
-        private string _dutyText = "50 %";
+        [ObservableProperty] private int _duty = 50;
+        [ObservableProperty] private string _dutyText = "50 %";
 
         partial void OnDutyChanged(int value)
         {
             DutyText = $"{value} %";
-
-            if (_suppressDebounce || !Connected || _usbtmc is null)
-                return;
+            if (_suppressDebounce || !Connected || _usbtmc is null) return;
 
             _dutyDebounceCts?.Cancel();
             var cts = new CancellationTokenSource();
@@ -209,53 +267,36 @@ namespace PicoUsbtmcDemo.ViewModels
             try
             {
                 await Task.Delay(DebounceMs, token);
-                while (IsBusy)
-                    await Task.Delay(50, token);
+                while (IsBusy) await Task.Delay(50, token);
 
                 IsBusy = true;
                 try
                 {
                     if (_usbtmc is null) return;
-
                     StatusText = $"Скважность {Duty} % → прибор, обновление графика...";
                     await _usbtmc.WriteAsync($":SOUR:FUNC:DCYC {Duty}");
 
                     var err = await DrainErrorsAsync();
-                    if (err is not null)
-                    {
-                        StatusText = $"❌ SCPI: {err}";
-                        return;
-                    }
+                    if (err is not null) { StatusText = $"❌ SCPI: {err}"; return; }
 
                     ModeText = $"Режим: {LocalModeString()}";
                     await FetchWaveformAsync();
                 }
-                finally
-                {
-                    IsBusy = false;
-                }
+                finally { IsBusy = false; }
             }
             catch (OperationCanceledException) { }
-            catch (Exception ex)
-            {
-                StatusText = $"❌ DCYC: {ex.Message}";
-            }
+            catch (Exception ex) { StatusText = $"❌ DCYC: {ex.Message}"; }
         }
 
         // ─────────── Смещение (ползунок, :SOUR:VOLT:OFFS) ───────────
 
-        [ObservableProperty]
-        private double _offset = 0.0d;
-
-        [ObservableProperty]
-        private string _offsetText = "0.00 В";
+        [ObservableProperty] private double _offset = 0.0d;
+        [ObservableProperty] private string _offsetText = "0.00 В";
 
         partial void OnOffsetChanged(double value)
         {
             OffsetText = $"{value.ToString("F2", CultureInfo.InvariantCulture)} В";
-
-            if (_suppressDebounce || !Connected || _usbtmc is null)
-                return;
+            if (_suppressDebounce || !Connected || _usbtmc is null) return;
 
             _offsetDebounceCts?.Cancel();
             var cts = new CancellationTokenSource();
@@ -268,48 +309,34 @@ namespace PicoUsbtmcDemo.ViewModels
             try
             {
                 await Task.Delay(DebounceMs, token);
-                while (IsBusy)
-                    await Task.Delay(50, token);
+                while (IsBusy) await Task.Delay(50, token);
 
                 IsBusy = true;
                 try
                 {
                     if (_usbtmc is null) return;
-
                     StatusText = $"Смещение {Scpi(offset)} В → прибор, обновление графика...";
                     await _usbtmc.WriteAsync($":SOUR:VOLT:OFFS {Scpi(offset)}");
 
                     var err = await DrainErrorsAsync();
-                    if (err is not null)
-                    {
-                        StatusText = $"❌ SCPI: {err}";
-                        return;
-                    }
+                    if (err is not null) { StatusText = $"❌ SCPI: {err}"; return; }
 
                     ModeText = $"Режим: {LocalModeString()}";
                     await FetchWaveformAsync();
                 }
-                finally
-                {
-                    IsBusy = false;
-                }
+                finally { IsBusy = false; }
             }
             catch (OperationCanceledException) { }
-            catch (Exception ex)
-            {
-                StatusText = $"❌ OFFS: {ex.Message}";
-            }
+            catch (Exception ex) { StatusText = $"❌ OFFS: {ex.Message}"; }
         }
 
-        // ─────────── НОВОЕ: режим TEMP — опрос :SOUR:TEMP? каждые 400 мс ───────────
+        // ─────────── TEMP: опрос :SOUR:TEMP? каждые 400 мс ───────────
 
         [RelayCommand]
         private Task ToggleTemp()
         {
-            if (TempPolling)
-                StopTempPolling();
-            else
-                StartTempPolling();
+            if (TempPolling) StopTempPolling();
+            else StartTempPolling();
             return Task.CompletedTask;
         }
 
@@ -330,8 +357,6 @@ namespace PicoUsbtmcDemo.ViewModels
             _tempPollCts?.Cancel();
             var cts = new CancellationTokenSource();
             _tempPollCts = cts;
-
-            // Fire-and-forget: кнопка должна оставаться активной для остановки
             _ = Task.Run(() => TempPollLoopAsync(cts.Token));
         }
 
@@ -352,25 +377,17 @@ namespace PicoUsbtmcDemo.ViewModels
             {
                 while (await timer.WaitForNextTickAsync(token))
                 {
-                    if (_usbtmc is null || !TempPolling)
-                        break;
-
-                    // Не мешаем основному обмену (полудуплекс USBTMC)
-                    if (IsBusy)
-                        continue;
+                    if (_usbtmc is null || !TempPolling) break;
+                    if (IsBusy) continue;   // полудуплекс: не мешаем основному обмену
 
                     try
                     {
                         var resp = await _usbtmc.QueryAsync(":SYST:TEMP?");
                         var temp = double.Parse(resp.Trim(), CultureInfo.InvariantCulture);
                         var x = sw.Elapsed.TotalSeconds;
-
                         await Dispatcher.UIThread.InvokeAsync(() => AppendTempPoint(x, temp));
                     }
-                    catch (OperationCanceledException)
-                    {
-                        break;
-                    }
+                    catch (OperationCanceledException) { break; }
                     catch (Exception ex)
                     {
                         await Dispatcher.UIThread.InvokeAsync(() =>
@@ -378,26 +395,18 @@ namespace PicoUsbtmcDemo.ViewModels
                     }
                 }
             }
-            catch (OperationCanceledException)
-            {
-                // остановка запрошена извне
-            }
+            catch (OperationCanceledException) { }
         }
 
-        /// Точка в скользящее окно 60 с + автοмасштаб Y
         private void AppendTempPoint(double xSec, double temp)
         {
             _tempPoints.Add(new ObservablePoint(xSec, temp));
-
-            // Выбрасываем точки старше окна
             while (_tempPoints.Count > 0 && (_tempPoints[0].X ?? 0) < xSec - TempWindowSeconds)
                 _tempPoints.RemoveAt(0);
 
-            // Скользящее окно по X
             TempXAxes[0].MinLimit = Math.Max(0, xSec - TempWindowSeconds);
             TempXAxes[0].MaxLimit = Math.Max(TempWindowSeconds, xSec);
 
-            // Автомасштаб по Y в пределах окна
             if (_tempPoints.Count > 1)
             {
                 double min = double.MaxValue, max = double.MinValue;
@@ -423,10 +432,8 @@ namespace PicoUsbtmcDemo.ViewModels
         {
             Devices.Clear();
             var devices = await Task.Run(() => _usbtmc?.ListDevices() ?? []);
-            foreach (var d in devices)
-                Devices.Add(d);
-            if (devices.Count > 0)
-                SelectedDevice = Devices[0];
+            foreach (var d in devices) Devices.Add(d);
+            if (devices.Count > 0) SelectedDevice = Devices[0];
             StatusText = devices.Count > 0
                 ? $"Найдено устройств: {devices.Count}"
                 : "Устройства не найдены";
@@ -445,7 +452,7 @@ namespace PicoUsbtmcDemo.ViewModels
             {
                 if (Connected)
                 {
-                    StopTempPolling();                 
+                    StopTempPolling();
                     _offsetDebounceCts?.Cancel();
                     _dutyDebounceCts?.Cancel();
                     _usbtmc?.Disconnect();
@@ -455,7 +462,7 @@ namespace PicoUsbtmcDemo.ViewModels
                     Connected = false;
                     Devices.Clear();
                     SelectedDevice = null;
-                    IsPWM = false;
+                    IsPwm = false;
                 }
                 else
                 {
@@ -465,24 +472,16 @@ namespace PicoUsbtmcDemo.ViewModels
                         await _usbtmc.ConnectAsync(info);
                         IdnText = await _usbtmc.QueryAsync("*IDN?");
                         Connected = true;
-
                         await SyncUiFromDeviceAsync();
                         StatusText = "✅ Подключено";
                         await FetchWaveformAsync();
                     }
                 }
             }
-            catch (Exception ex)
-            {
-                StatusText = $"❌ Ошибка: {ex.Message}";
-            }
-            finally
-            {
-                ConnectedContent = Connected ? "Отключить" : "Подключить";
-            }
+            catch (Exception ex) { StatusText = $"❌ Ошибка: {ex.Message}"; }
+            finally { ConnectedContent = Connected ? "Отключить" : "Подключить"; }
         }
 
-        /// Чтение всех настроек прибора запросами '?' и синхронизация UI
         private async Task SyncUiFromDeviceAsync()
         {
             if (_usbtmc is null) return;
@@ -502,23 +501,22 @@ namespace PicoUsbtmcDemo.ViewModels
                 "PWM" => "ШИМ (PWM)",
                 _ => "Синус (SIN)"
             };
-            Amplitude = double.Parse(ampl, CultureInfo.InvariantCulture);  // "+2.500"
-            Periods = int.Parse(per, CultureInfo.InvariantCulture);      // "3"
+            Amplitude = double.Parse(ampl, CultureInfo.InvariantCulture);
+            Periods = int.Parse(per, CultureInfo.InvariantCulture);
             Duty = (int)Math.Round(double.Parse(dcyc, CultureInfo.InvariantCulture));
             Offset = double.Parse(offs, CultureInfo.InvariantCulture);
-            IsPWM = shap == "PWM";
+            IsPwm = shap == "PWM";
             _suppressDebounce = false;
 
             _ledState = led == "1";
             LedContent = _ledState ? "💡 LED Выкл" : "💡 LED Вкл";
-
             ModeText = $"Режим: {LocalModeString()}";
         }
 
         // ─────────────────────────── Управление ─────────────────────────────
 
         [RelayCommand]
-        private async Task ApplyMode()
+        private async Task ApplyMode(object? sender)
         {
             if (_usbtmc is null) return;
             try
@@ -526,14 +524,8 @@ namespace PicoUsbtmcDemo.ViewModels
                 IsBusy = true;
                 await ApplyModeCoreAsync();
             }
-            catch (Exception ex)
-            {
-                StatusText = $"❌ {ex.Message}";
-            }
-            finally
-            {
-                IsBusy = false;
-            }
+            catch (Exception ex) { StatusText = $"❌ {ex.Message}"; }
+            finally { IsBusy = false; }
         }
 
         private async Task ApplyModeCoreAsync()
@@ -547,13 +539,9 @@ namespace PicoUsbtmcDemo.ViewModels
             await _usbtmc.WriteAsync($":SOUR:VOLT:OFFS {Scpi(Offset)}");
 
             var err = await DrainErrorsAsync();
-            if (err is not null)
-            {
-                StatusText = $"❌ SCPI: {err}";
-                return;
-            }
-            await _usbtmc.WriteAsync($"*SAV");
-            IsPWM = WaveformCode == "PWM";
+            if (err is not null) { StatusText = $"❌ SCPI: {err}"; return; }
+
+            IsPwm = WaveformCode == "PWM";
             ModeText = $"Режим: {LocalModeString()}";
             StatusText = $"✅ Режим применён: {WaveformCode} — обновление графика...";
             await FetchWaveformAsync();
@@ -570,13 +558,9 @@ namespace PicoUsbtmcDemo.ViewModels
             }
 
             StatusText = $"Загрузка {Points} точек...";
-
             var data = await _usbtmc.GetWaveformAsync(Points);
-
             UpdateChart(data);
-
-            StatusText = $"✅ Получено {data.Length} точек | " +
-                         $"мин={data.Min():F3} макс={data.Max():F3}";
+            StatusText = $"✅ Получено {data.Length} точек | мин={data.Min():F3} макс={data.Max():F3}";
         }
 
         private void UpdateChart(double[] data)
@@ -595,14 +579,13 @@ namespace PicoUsbtmcDemo.ViewModels
         }
 
         [RelayCommand]
-        private async Task ToggleLed()
+        private async Task ToggleLed(object? sender)
         {
             if (_usbtmc is null) return;
             try
             {
                 _ledState = !_ledState;
                 await _usbtmc.WriteAsync(_ledState ? ":SYST:LED ON" : ":SYST:LED OFF");
-
                 var resp = (await _usbtmc.QueryAsync(":SYST:LED?")).Trim();
                 _ledState = resp == "1";
                 LedContent = _ledState ? "💡 LED Выкл" : "💡 LED Вкл";
@@ -616,7 +599,7 @@ namespace PicoUsbtmcDemo.ViewModels
         }
 
         [RelayCommand]
-        private async Task Reset()
+        private async Task Reset(object? sender)
         {
             if (_usbtmc is null) return;
             try
@@ -637,14 +620,10 @@ namespace PicoUsbtmcDemo.ViewModels
                 _suppressDebounce = false;
 
                 ModeText = $"Режим: {LocalModeString()}";
-
                 await FetchWaveformAsync();
                 StatusText = "✅ Устройство сброшено, график обновлён";
             }
-            catch (Exception ex)
-            {
-                StatusText = $"❌ Reset: {ex.Message}";
-            }
+            catch (Exception ex) { StatusText = $"❌ Reset: {ex.Message}"; }
         }
 
         // ─────────────────────────── Очередь ошибок ───────────────────────────
@@ -657,30 +636,15 @@ namespace PicoUsbtmcDemo.ViewModels
             for (int i = 0; i <= ErrQueueDepth; i++)
             {
                 var resp = (await _usbtmc.QueryAsync(":SYST:ERR?")).Trim();
-                var code = resp.Split(',')[0].Trim();
-                if (code == "0")
-                    break;
-                errors.Add(resp); 
+                if (resp.Split(',')[0].Trim() == "0") break;
+                errors.Add(resp);
             }
-
             return errors.Count > 0 ? string.Join(" | ", errors) : null;
         }
-
-        // ─────────────────────────── Утилиты ───────────────────────────
 
         private string LocalModeString() =>
             $"{WaveformCode}, A={Scpi(Amplitude)} V, C={Periods}, D={Duty} %, O={Scpi(Offset)} V";
 
-        private static string Scpi(double v) 
-            => v.ToString("F3", CultureInfo.InvariantCulture);
-
-        /// Краска линий сетки: НОВЫЙ экземпляр на каждую ось
-        /// (LiveCharts не допускает совместного использования одного Paint между осями)
-        private static SolidColorPaint CreateGridPaint() =>
-            new SolidColorPaint(SKColors.Gray) 
-            {
-                StrokeThickness = 0.5f, 
-                PathEffect = new DashEffect([3, 3])
-            };
+        private static string Scpi(double v) => v.ToString("F3", CultureInfo.InvariantCulture);
     }
 }
