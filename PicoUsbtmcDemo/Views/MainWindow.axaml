@@ -30,6 +30,7 @@
                 <Button Grid.Row="0" Grid.Column="2"
                         Content="🔄 Обновить"
                         Command="{Binding RefreshDevicesCommand}"
+                        IsEnabled="{Binding !Connected}"
                         HorizontalAlignment="Right"/>
                 <Button Grid.Row="0" Grid.Column="3"
                         x:Name="BtnConnect"
