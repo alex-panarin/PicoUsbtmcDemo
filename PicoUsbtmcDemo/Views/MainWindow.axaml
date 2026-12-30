@@ -5,7 +5,7 @@
         x:Class="PicoUsbtmcDemo.Views.MainWindow"
         x:DataType="viewmodels:MainWindowViewModel"
         Title="Pico USBTMC Demo"
-        Width="1000" Height="900"
+        Width="1020" Height="900"
         WindowStartupLocation="CenterScreen">
     <DockPanel Margin="15">
 
@@ -87,7 +87,7 @@
                         <TextBlock Text="Точки (N ≥ C):" VerticalAlignment="Center"/>
                         <NumericUpDown Minimum="1" Maximum="10000"
                                        Value="{Binding Points}"
-                                       Increment="100" Width="120"/>
+                                       Increment="100" Width="130"/>
                     </StackPanel>
                 </WrapPanel>
                 <StackPanel Orientation="Horizontal"

@@ -204,7 +204,7 @@ namespace PicoUsbtmcDemo.ViewModels
             new SolidColorPaint(dark ? SKColors.DimGray : SKColors.Gray)
             {
                 StrokeThickness = 0.5f,
-                PathEffect = new DashEffect(new float[] { 6, 6 })
+                PathEffect = new DashEffect([ 3, 3 ])
             };
 
         // ── Хранение выбора темы ──
