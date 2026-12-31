@@ -29,6 +29,10 @@ namespace PicoUsbtmcDemo.ViewModels
         private const int ErrQueueDepth = 8;
         private const int TempPollMs = 400;
         private const double TempWindowSeconds = 60;
+        private const double TempYMarginFactor = 0.2;
+        private const double TempYMinMargin = 0.5;
+        private const double ChartYMarginFactor = 0.15;
+        private const double ChartYMinMargin = 0.5;
 
         private readonly UsbtmcService? _usbtmc;
         private bool _ledState;
@@ -38,6 +42,7 @@ namespace PicoUsbtmcDemo.ViewModels
         private CancellationTokenSource? _offsetDebounceCts;
         private CancellationTokenSource? _dutyDebounceCts;
         private CancellationTokenSource? _tempPollCts;
+        private PeriodicTimer? _tempPollTimer;
         private bool _suppressDebounce;
 
         public ObservableCollection<ISeries> Series { get; }
@@ -130,9 +135,11 @@ namespace PicoUsbtmcDemo.ViewModels
 
         public void Dispose()
         {
+            StopTempPolling();
             _offsetDebounceCts?.Cancel();
+            _offsetDebounceCts?.Dispose();
             _dutyDebounceCts?.Cancel();
-            _tempPollCts?.Cancel();
+            _dutyDebounceCts?.Dispose();
             _usbtmc?.Dispose();
         }
 
@@ -222,10 +229,13 @@ namespace PicoUsbtmcDemo.ViewModels
         {
             try
             {
-                var dir = Path.GetDirectoryName(ThemeFilePath)!;
-                Directory.CreateDirectory(dir);
-                if (dark) File.WriteAllText(ThemeFilePath, "dark");
-                else if (File.Exists(ThemeFilePath)) File.Delete(ThemeFilePath);
+                var dir = Path.GetDirectoryName(ThemeFilePath);
+                if (dir != null)
+                {
+                    Directory.CreateDirectory(dir);
+                    if (dark) File.WriteAllText(ThemeFilePath, "dark");
+                    else if (File.Exists(ThemeFilePath)) File.Delete(ThemeFilePath);
+                }
             }
             catch { /* настройки не критичны */ }
         }
@@ -264,28 +274,19 @@ namespace PicoUsbtmcDemo.ViewModels
 
         private async Task DutyDebounceAsync(CancellationToken token)
         {
-            try
+            async Task Action(CancellationToken ct)
             {
-                await Task.Delay(DebounceMs, token);
-                while (IsBusy) await Task.Delay(50, token);
+                if (_usbtmc is null) return;
+                StatusText = $"Скважность {Duty} % → прибор, обновление графика...";
+                await _usbtmc.WriteAsync($":SOUR:FUNC:DCYC {Duty}");
 
-                IsBusy = true;
-                try
-                {
-                    if (_usbtmc is null) return;
-                    StatusText = $"Скважность {Duty} % → прибор, обновление графика...";
-                    await _usbtmc.WriteAsync($":SOUR:FUNC:DCYC {Duty}");
+                var err = await DrainErrorsAsync();
+                if (err is not null) { StatusText = $"❌ SCPI: {err}"; return; }
 
-                    var err = await DrainErrorsAsync();
-                    if (err is not null) { StatusText = $"❌ SCPI: {err}"; return; }
-
-                    ModeText = $"Режим: {LocalModeString()}";
-                    await FetchWaveformAsync();
-                }
-                finally { IsBusy = false; }
+                ModeText = $"Режим: {LocalModeString()}";
+                await FetchWaveformAsync();
             }
-            catch (OperationCanceledException) { }
-            catch (Exception ex) { StatusText = $"❌ DCYC: {ex.Message}"; }
+            await DebounceAsync(Action, token);
         }
 
         // ─────────── Смещение (ползунок, :SOUR:VOLT:OFFS) ───────────
@@ -304,7 +305,7 @@ namespace PicoUsbtmcDemo.ViewModels
             _ = OffsetDebounceAsync(value, cts.Token);
         }
 
-        private async Task OffsetDebounceAsync(double offset, CancellationToken token)
+        private async Task DebounceAsync(Func<CancellationToken, Task> action, CancellationToken token)
         {
             try
             {
@@ -314,20 +315,32 @@ namespace PicoUsbtmcDemo.ViewModels
                 IsBusy = true;
                 try
                 {
-                    if (_usbtmc is null) return;
-                    StatusText = $"Смещение {Scpi(offset)} В → прибор, обновление графика...";
-                    await _usbtmc.WriteAsync($":SOUR:VOLT:OFFS {Scpi(offset)}");
-
-                    var err = await DrainErrorsAsync();
-                    if (err is not null) { StatusText = $"❌ SCPI: {err}"; return; }
-
-                    ModeText = $"Режим: {LocalModeString()}";
-                    await FetchWaveformAsync();
+                    await action(token);
                 }
                 finally { IsBusy = false; }
             }
             catch (OperationCanceledException) { }
-            catch (Exception ex) { StatusText = $"❌ OFFS: {ex.Message}"; }
+            catch (Exception ex)
+            {
+                StatusText = $"❌ Ошибка: {ex.Message}";
+            }
+        }
+
+        private async Task OffsetDebounceAsync(double offset, CancellationToken token)
+        {
+            async Task Action(CancellationToken ct)
+            {
+                if (_usbtmc is null) return;
+                StatusText = $"Смещение {Scpi(offset)} В → прибор, обновление графика...";
+                await _usbtmc.WriteAsync($":SOUR:VOLT:OFFS {Scpi(offset)}");
+
+                var err = await DrainErrorsAsync();
+                if (err is not null) { StatusText = $"❌ SCPI: {err}"; return; }
+
+                ModeText = $"Режим: {LocalModeString()}";
+                await FetchWaveformAsync();
+            }
+            await DebounceAsync(Action, token);
         }
 
         // ─────────── TEMP: опрос :SOUR:TEMP? каждые 400 мс ───────────
@@ -355,14 +368,19 @@ namespace PicoUsbtmcDemo.ViewModels
             TempStatusText = $"TEMP: опрос каждые {TempPollMs} мс...";
 
             _tempPollCts?.Cancel();
+            _tempPollCts?.Dispose();
             var cts = new CancellationTokenSource();
             _tempPollCts = cts;
+            _tempPollTimer?.Dispose();
+            _tempPollTimer = new PeriodicTimer(TimeSpan.FromMilliseconds(TempPollMs));
             _ = Task.Run(() => TempPollLoopAsync(cts.Token));
         }
 
         private void StopTempPolling()
         {
             _tempPollCts?.Cancel();
+            _tempPollTimer?.Dispose();
+            _tempPollTimer = null;
             TempPolling = false;
             TempButtonContent = "▶ Опрос температуры";
             TempStatusText = "TEMP: остановлено";
@@ -370,7 +388,7 @@ namespace PicoUsbtmcDemo.ViewModels
 
         private async Task TempPollLoopAsync(CancellationToken token)
         {
-            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(TempPollMs));
+            using var timer = _tempPollTimer ?? throw new InvalidOperationException("Timer not initialized");
             var sw = Stopwatch.StartNew();
 
             try
@@ -383,7 +401,12 @@ namespace PicoUsbtmcDemo.ViewModels
                     try
                     {
                         var resp = await _usbtmc.QueryAsync(":SYST:TEMP?");
-                        var temp = double.Parse(resp.Trim(), CultureInfo.InvariantCulture);
+                        if (!double.TryParse(resp.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var temp))
+                        {
+                            await Dispatcher.UIThread.InvokeAsync(() =>
+                                TempStatusText = $"TEMP: ошибка парсинга: {resp}");
+                            continue;
+                        }
                         var x = sw.Elapsed.TotalSeconds;
                         await Dispatcher.UIThread.InvokeAsync(() => AppendTempPoint(x, temp));
                     }
@@ -396,6 +419,16 @@ namespace PicoUsbtmcDemo.ViewModels
                 }
             }
             catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                    TempStatusText = $"TEMP: критическая ошибка: {ex.Message}");
+            }
+            finally
+            {
+                _tempPollTimer?.Dispose();
+                _tempPollTimer = null;
+            }
         }
 
         private void AppendTempPoint(double xSec, double temp)
@@ -416,7 +449,7 @@ namespace PicoUsbtmcDemo.ViewModels
                     if (y < min) min = y;
                     if (y > max) max = y;
                 }
-                var margin = Math.Max((max - min) * 0.2, 0.5);
+                var margin = Math.Max((max - min) * TempYMarginFactor, TempYMinMargin);
                 TempYAxes[0].MinLimit = min - margin;
                 TempYAxes[0].MaxLimit = max + margin;
             }
@@ -501,10 +534,14 @@ namespace PicoUsbtmcDemo.ViewModels
                 "PWM" => "ШИМ (PWM)",
                 _ => "Синус (SIN)"
             };
-            Amplitude = double.Parse(ampl, CultureInfo.InvariantCulture);
-            Periods = int.Parse(per, CultureInfo.InvariantCulture);
-            Duty = (int)Math.Round(double.Parse(dcyc, CultureInfo.InvariantCulture));
-            Offset = double.Parse(offs, CultureInfo.InvariantCulture);
+            if (!double.TryParse(ampl, NumberStyles.Float, CultureInfo.InvariantCulture, out var amplValue)) amplValue = 1.0;
+            Amplitude = amplValue;
+            if (!int.TryParse(per, out var perValue)) perValue = 1;
+            Periods = perValue;
+            if (!double.TryParse(dcyc, NumberStyles.Float, CultureInfo.InvariantCulture, out var dcycValue)) dcycValue = 50;
+            Duty = (int)Math.Round(dcycValue);
+            if (!double.TryParse(offs, NumberStyles.Float, CultureInfo.InvariantCulture, out var offsValue)) offsValue = 0.0;
+            Offset = offsValue;
             IsPwm = shap == "PWM";
             _suppressDebounce = false;
 
@@ -518,7 +555,7 @@ namespace PicoUsbtmcDemo.ViewModels
         [RelayCommand]
         private async Task ApplyMode(object? sender)
         {
-            if (_usbtmc is null) return;
+            if (_usbtmc is null || !Connected) return;
             try
             {
                 IsBusy = true;
@@ -572,7 +609,7 @@ namespace PicoUsbtmcDemo.ViewModels
             {
                 var min = data.Min();
                 var max = data.Max();
-                var margin = Math.Max((max - min) * 0.15, 0.5);
+                var margin = Math.Max((max - min) * ChartYMarginFactor, ChartYMinMargin);
                 YAxes[0].MinLimit = min - margin;
                 YAxes[0].MaxLimit = max + margin;
             }
